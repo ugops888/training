@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { RefreshCw } from 'lucide-react';
-import { LOGO_FILE, BRAND_GREEN } from '../data/config';
+import { LOGO_FILE, BRAND_GREEN, APP_VERSION } from '../data/config';
 import { assetUrl } from '../assets';
 import { useSiteImages } from '../data/siteImages';
 import { LayoutDashboard, Store, GraduationCap, UserSearch, PlayCircle, X, LogOut } from 'lucide-react';
@@ -136,6 +136,7 @@ export default function Sidebar({ current, onChange, open, onClose, allowed, rol
             <br />
             侵害必究，機密資料禁止外流
           </p>
+          <p className="mt-1 text-[9px] text-center text-white/40">{APP_VERSION}</p>
         </div>
       </aside>
     </>

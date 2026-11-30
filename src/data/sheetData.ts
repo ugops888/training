@@ -139,20 +139,22 @@ export function parseCSV(text: string): string[][] {
 const sheetCache = new Map<string, { rows: string[][]; ts: number }>();
 const SHEET_TTL_MS = 60_000; // 60 秒內重複請求同一分頁直接用快取
 
-export async function fetchSheet(gid: string): Promise<string[][]> {
+export async function fetchSheet(gid: string, opts?: { all?: boolean }): Promise<string[][]> {
+  const all = !!opts?.all;
   // 預覽模式：回傳內建虛擬資料（切換請改 src/data/config.ts）
   if (USE_DEMO_DATA) {
     await new Promise((r) => setTimeout(r, 250)); // 模擬載入時間
     const demo = getDemoSheet(gid);
-    return gid === '2124489402' ? filterCourseRows(demo, getRole()) : demo;
+    return gid === '2124489402' && !all ? filterCourseRows(demo, getRole()) : demo;
   }
-  const cached = sheetCache.get(gid);
+  const cacheKey = all ? `${gid}:all` : gid;
+  const cached = sheetCache.get(cacheKey);
   if (cached && Date.now() - cached.ts < SHEET_TTL_MS) {
     return cached.rows.map((r) => r.slice());
   }
   // 由 Apps Script 後端驗證登入憑證與頁面權限後才回傳資料
-  const res = await callApi<{ rows: string[][] }>({ action: 'sheet', token: getToken(), gid });
-  sheetCache.set(gid, { rows: res.rows, ts: Date.now() });
+  const res = await callApi<{ rows: string[][] }>({ action: 'sheet', token: getToken(), gid, all });
+  sheetCache.set(cacheKey, { rows: res.rows, ts: Date.now() });
   return res.rows.map((r) => r.slice());
 }
 

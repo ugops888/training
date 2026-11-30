@@ -114,8 +114,9 @@ function cleanCourseName(raw: string): string {
     .trim();
 }
 
-async function fetchCourseDefs(): Promise<CourseExamDef[]> {
-  const rows = await fetchSheet(GID.courseExamList);
+// includeHidden=true：儀表板用，不套用「是否開課」與身分欄位的過濾，列出全部課程
+async function fetchCourseDefs(includeHidden = false): Promise<CourseExamDef[]> {
+  const rows = await fetchSheet(GID.courseExamList, includeHidden ? { all: true } : undefined);
   const defs: CourseExamDef[] = [];
   // 嘗試偵測欄位位置（由於欄位名稱可能多變，採彈性比對）
   const header = rows[0] ?? [];
@@ -150,7 +151,7 @@ async function fetchCourseDefs(): Promise<CourseExamDef[]> {
     if (!r) continue;
     const rawName = (r[nameCol] ?? '').trim();
     if (!rawName) continue;
-    if (openCol >= 0 && !isOpen(r[openCol] ?? '')) continue;
+    if (!includeHidden && openCol >= 0 && !isOpen(r[openCol] ?? '')) continue;
     const category = (r[catCol] ?? '').trim();
     const hoursRaw = (r[hoursCol] ?? '').trim();
     const hours = parseFloat(hoursRaw) || 0;
@@ -404,7 +405,7 @@ async function fetchExamRecords(defs: CourseExamDef[]): Promise<ExamRecord[]> {
 }
 
 export async function fetchDirectData(): Promise<DirectData> {
-  const defs = await fetchCourseDefs();
+  const defs = await fetchCourseDefs(true);
   const [{ employees, active, stores }, courses, exams, storeOrder] = await Promise.all([
     fetchEmployees(),
     fetchCourseRecords(defs),
@@ -487,16 +488,16 @@ export function buildPromotionAdvice(
   const artisanDefs = byStage.get('匠心') ?? [];
   const leaderDefs = byStage.get('領航') ?? [];
 
-  const completedAll = (list: CourseExamDef[]): boolean =>
-    list.every((d) => hasCompletedCourse(emp.name, d.name, courses, exams) && hasPassedExam(emp.name, d.name, exams));
-
-  const completedCourseAll = (list: CourseExamDef[]): boolean =>
-    list.every((d) => hasCompletedCourse(emp.name, d.name, courses, exams));
+  // 課程：有簽到紀錄即完成；測驗項目：需通過考試
+  const isExamLike = (d: CourseExamDef) => /測驗|考試/.test(d.category);
+  const doneDef = (d: CourseExamDef): boolean =>
+    isExamLike(d) ? hasPassedExam(emp.name, d.name, exams) || hasPassedExam(emp.name, d.rawName, exams) : hasCompletedCourse(emp.name, d.name, courses, exams);
+  const completedAll = (list: CourseExamDef[]): boolean => list.length > 0 && list.every(doneDef);
 
   const pos = emp.position;
 
   if (pos === '正職' || pos === '正職人員' || pos === '儲備幹部') {
-    const basicDone = completedAll(basicDefs);
+    const basicDone = basicDefs.length === 0 || completedAll(basicDefs);
     const artisanDone = completedAll(artisanDefs);
     if (basicDone && artisanDone) {
       advices.push({
@@ -504,7 +505,7 @@ export function buildPromotionAdvice(
         store: emp.store,
         position: pos,
         type: 'promote_to_leader',
-        message: '建議晉升組長',
+        message: '已修完匠心之章課程，建議晉升組長',
       });
     } else if (basicDone) {
       advices.push({
@@ -540,14 +541,22 @@ export function buildPromotionAdvice(
     }
   }
   if (pos === '組長') {
-    const leaderDone = completedAll(leaderDefs);
-    if (leaderDone) {
+    if (completedAll(leaderDefs)) {
       advices.push({
         name: emp.name,
         store: emp.store,
         position: pos,
         type: 'promote_to_manager',
-        message: '建議晉升店長',
+        message: '已修完領航之章課程，建議晉升店長',
+      });
+    } else if (leaderDefs.length > 0) {
+      const left = leaderDefs.filter((d) => !doneDef(d));
+      advices.push({
+        name: emp.name,
+        store: emp.store,
+        position: pos,
+        type: 'suggest_advanced',
+        message: `建議修完領航之章課程（尚缺 ${left.length} 堂），以利晉升店長`,
       });
     }
   }

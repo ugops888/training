@@ -48,7 +48,7 @@ function doPost(e) {
     if (req.action === 'siteConfig') return json_(siteConfig_());
     if (req.action === 'siteImage') return json_(siteImage_(String(req.which || '')));
     if (req.action === 'me') return json_(me_(String(req.token || '')));
-    if (req.action === 'sheet') return json_(sheet_(String(req.token || ''), String(req.gid || '')));
+    if (req.action === 'sheet') return json_(sheet_(String(req.token || ''), String(req.gid || ''), req.all === true));
     return json_({ ok: false, error: '不支援的操作' });
   } catch (err) {
     return json_({ ok: false, error: '伺服器錯誤：' + err });
@@ -93,7 +93,7 @@ function me_(token) {
   return { ok: true, role: acc.role, pages: acc.pages };
 }
 
-function sheet_(token, gid) {
+function sheet_(token, gid, all) {
   var acc = authenticate_(token);
   if (!acc) return { ok: false, error: '登入已過期，請重新登入', code: 'auth' };
 
@@ -105,7 +105,9 @@ function sheet_(token, gid) {
   var sh = findSheet_(Number(gid));
   if (!sh) return { ok: false, error: '找不到分頁 gid=' + gid };
   var rows = sh.getDataRange().getDisplayValues();
-  if (gid === COURSE_LIST_GID) rows = filterCourses_(rows, acc.role);
+  // all=true（直營儀表板）：有直營儀表板權限者可取得完整課程清單，不套用身分過濾
+  var wantAll = all && acc.pages.indexOf('direct') >= 0;
+  if (gid === COURSE_LIST_GID && !wantAll) rows = filterCourses_(rows, acc.role);
   return { ok: true, rows: rows };
 }
 

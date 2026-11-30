@@ -89,7 +89,7 @@ export default function LoginPage({ onSubmit }: LoginPageProps) {
           <p className="mt-2 lg:mt-0 text-sm text-forest-200 tracking-widest">Training Dashboard</p>
         </section>
       ) : (
-        <section className="relative lg:w-1/2 h-[22dvh] shrink-0 lg:h-auto bg-forest-800 overflow-hidden">
+        <section className="relative lg:w-1/2 h-[20dvh] shrink-0 lg:h-auto bg-forest-800 overflow-hidden">
           <img
             src={imgSrc}
             alt=""
@@ -100,16 +100,27 @@ export default function LoginPage({ onSubmit }: LoginPageProps) {
       )}
 
       <section
-        className={`relative flex-1 min-h-0 flex flex-col items-center px-6 pb-4 lg:pb-10 lg:min-h-0 ${green ? 'pt-[28dvh] lg:pt-[44vh]' : 'pt-6 lg:pt-10 justify-center'}`}
+        className={`relative flex-1 min-h-0 flex flex-col items-center px-6 pb-4 lg:pb-10 lg:min-h-0 ${green ? 'pt-[27dvh] lg:pt-[44vh]' : 'pt-6 lg:pt-10 justify-center'}`}
         style={green ? { backgroundColor: BRAND_GREEN } : undefined}
       >
         {green && (
-          <img
-            src={rightSrc}
-            alt=""
-            className="absolute inset-x-0 top-0 w-full h-[27dvh] lg:inset-0 lg:h-full object-contain object-top pointer-events-none select-none"
-            onError={() => setFailedRight(rightSrc)}
-          />
+          <>
+            {/* 手機：只取 UG 標誌所在區塊放大顯示 */}
+            <div className="lg:hidden absolute inset-x-0 top-0 h-[26dvh] overflow-hidden pointer-events-none select-none">
+              <img
+                src={rightSrc}
+                alt=""
+                className="absolute left-1/2 -translate-x-1/2 max-w-none"
+                style={{ height: '57dvh', width: 'auto', top: '-6dvh' }}
+              />
+            </div>
+            <img
+              src={rightSrc}
+              alt=""
+              className="hidden lg:block absolute inset-0 w-full h-full object-contain object-top pointer-events-none select-none"
+              onError={() => setFailedRight(rightSrc)}
+            />
+          </>
         )}
         <form onSubmit={submit} className="relative w-full max-w-sm">
           <div className="flex items-center justify-center gap-3 mb-3 lg:mb-6">
