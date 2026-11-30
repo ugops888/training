@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useEffect, type MouseEvent as ReactMouseEvent } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Award,
   BookOpen,
@@ -27,7 +28,13 @@ interface Props {
 }
 
 export default function TrainingTab({ data }: Props) {
-  const { activeEmployees, courses, exams, courseDefs } = data;
+  const { activeEmployees, courses, exams, courseDefs, employees } = data;
+  // 課程區的受訓對象：在職人員 + 職稱為督導的人（督導屬於所有課程的應受訓對象）
+  const courseEmps = useMemo(() => {
+    const have = new Set(activeEmployees.map((e) => e.empNo));
+    const sup = employees.filter((e) => e.status === '在職' && e.position.includes('督導') && !have.has(e.empNo));
+    return [...activeEmployees, ...sup];
+  }, [activeEmployees, employees]);
 
   // 培訓概況僅計算正職人員
   const regularEmps = useMemo(
@@ -44,7 +51,7 @@ export default function TrainingTab({ data }: Props) {
         exams={exams}
       />
       <CoursesSection
-        regularEmps={activeEmployees}
+        regularEmps={courseEmps}
         defs={courseDefs}
         courses={courses}
         exams={exams}
@@ -77,8 +84,9 @@ function courseLevel(d: { category: string; rawName: string; name: string }): nu
   if (t.includes('匠心')) return 1;
   return 0;
 }
-// 員工職位層級：店長 2、組長 1、正職 0、計時人員 -1
+// 員工職位層級：督導 3（所有課程都算）、店長 2、組長 1、正職 0、計時人員 -1
 function empLevel(e: { position: string }): number {
+  if (e.position.includes('督導')) return 3;
   if (/計時|兼職|工讀|時薪/.test(e.position)) return -1;
   if (e.position.includes('店長')) return 2;
   if (e.position.includes('組長')) return 1;
@@ -196,6 +204,24 @@ function CoursesSection({
   // 課程定義（排除測驗項目）
   const courseDefs = useMemo(() => defs.filter((d) => !isExamDef(d)), [defs]);
 
+  // 完課率 75%（含）以上、未滿 100% 時，滑鼠移過去（手機為點擊）可查看未完成人員名單
+  const [pop, setPop] = useState<{ name: string; x: number; y: number; pinned: boolean } | null>(null);
+  useEffect(() => {
+    if (!pop?.pinned) return;
+    const close = () => setPop(null);
+    const t = setTimeout(() => window.addEventListener('click', close, { once: true }), 0);
+    window.addEventListener('scroll', close, { once: true, capture: true });
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener('click', close);
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [pop]);
+  const showPop = (e: ReactMouseEvent<HTMLElement>, name: string, pinned: boolean) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    setPop({ name, x: Math.min(r.right, window.innerWidth - 8), y: r.bottom + 6, pinned });
+  };
+
   // 課程總覽
   const overview = useMemo(() => {
     return courseDefs.map((d) => {
@@ -203,11 +229,16 @@ function CoursesSection({
       const need = courseLevel(d);
       const eligible = regularEmps.filter((emp) => empLevel(emp) >= need);
       const shouldTrain = eligible.length;
-      const completed = eligible.filter((emp) =>
-        hasCompletedCourse(emp.name, d.name, courses, exams)
-      ).length;
+      const pending = eligible.filter((emp) => !hasCompletedCourse(emp.name, d.name, courses, exams));
+      const completed = shouldTrain - pending.length;
       const rate = shouldTrain > 0 ? Math.round((completed / shouldTrain) * 100) : 0;
-      return { name: d.name, shouldTrain, completed, rate };
+      return {
+        name: d.name,
+        shouldTrain,
+        completed,
+        rate,
+        pending: pending.map((e) => ({ name: e.name, store: e.store, position: e.position })),
+      };
     });
   }, [courseDefs, regularEmps, courses, exams]);
 
@@ -307,9 +338,25 @@ function CoursesSection({
                   <td className="px-4 py-3 text-right text-forest-800">{c.shouldTrain}</td>
                   <td className="px-4 py-3 text-right text-forest-800">{c.completed}</td>
                   <td className="px-4 py-3 text-right">
-                    <span className={`font-semibold ${c.rate >= 80 ? 'text-mint-700' : c.rate >= 50 ? 'text-amber-600' : 'text-red-600'}`}>
-                      {c.rate}%
-                    </span>
+                    {c.rate >= 75 && c.rate < 100 && c.pending.length > 0 ? (
+                      <button
+                        type="button"
+                        onMouseEnter={(e) => !pop?.pinned && showPop(e, c.name, false)}
+                        onMouseLeave={() => setPop((p) => (p?.pinned ? p : null))}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          showPop(e, c.name, true);
+                        }}
+                        className="font-semibold text-mint-700 underline decoration-dotted underline-offset-4 cursor-pointer"
+                        title="點擊查看未完成人員名單"
+                      >
+                        {c.rate}%
+                      </button>
+                    ) : (
+                      <span className={`font-semibold ${c.rate >= 80 ? 'text-mint-700' : c.rate >= 50 ? 'text-amber-600' : 'text-red-600'}`}>
+                        {c.rate}%
+                      </span>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -320,6 +367,31 @@ function CoursesSection({
           </table>
         </div>
       )}
+
+      {pop && (() => {
+        const c = overview.find((o) => o.name === pop.name);
+        if (!c) return null;
+        return createPortal(
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ position: 'fixed', top: pop.y, right: Math.max(8, window.innerWidth - pop.x), zIndex: 60 }}
+            className="w-72 max-w-[calc(100vw-16px)] max-h-72 overflow-y-auto rounded-xl bg-white border border-forest-100 shadow-xl p-3 text-left"
+          >
+            <p className="text-xs font-semibold text-forest-900 mb-2">
+              {c.name}　未完成 {c.pending.length} 人
+            </p>
+            <ul className="space-y-1">
+              {c.pending.map((p, i) => (
+                <li key={i} className="flex items-center justify-between gap-2 text-xs text-forest-700">
+                  <span className="font-medium">{p.name}</span>
+                  <span className="text-forest-400 truncate">{p.store}・{p.position}</span>
+                </li>
+              ))}
+            </ul>
+          </div>,
+          document.body
+        );
+      })()}
 
       {/* 門市搜尋結果：以人員為主，每位員工一列 */}
       {mode === 'store' && storeQuery && (
