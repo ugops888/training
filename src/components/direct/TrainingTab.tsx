@@ -58,6 +58,7 @@ export default function TrainingTab({ data }: Props) {
       />
       <ExamsSection
         regularEmps={regularEmps}
+        allEmps={courseEmps}
         defs={courseDefs}
         exams={exams}
         courses={courses}
@@ -495,12 +496,84 @@ function bestScoreFailed(exams: ExamRecord[]): FailedPerson[] {
     .sort((a, b) => a.name.localeCompare(b.name, 'zh'));
 }
 
+// 完成率儲存格：75%（含）以上、未滿 100% 時，滑鼠移過去（手機為點擊）可查看未完成人員名單
+function RateCell({
+  rate,
+  title,
+  pending,
+}: {
+  rate: number;
+  title: string;
+  pending: { name: string; store: string; position: string }[];
+}) {
+  const [pop, setPop] = useState<{ x: number; y: number; pinned: boolean } | null>(null);
+  useEffect(() => {
+    if (!pop?.pinned) return;
+    const close = () => setPop(null);
+    const t = setTimeout(() => window.addEventListener('click', close, { once: true }), 0);
+    window.addEventListener('scroll', close, { once: true, capture: true });
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener('click', close);
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [pop]);
+  const show = (e: ReactMouseEvent<HTMLElement>, pinned: boolean) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    setPop({ x: Math.min(r.right, window.innerWidth - 8), y: r.bottom + 6, pinned });
+  };
+  const color = rate >= 80 ? 'text-mint-700' : rate >= 50 ? 'text-amber-600' : 'text-red-600';
+  if (!(rate >= 75 && rate < 100 && pending.length > 0)) {
+    return <span className={`font-semibold ${color}`}>{rate}%</span>;
+  }
+  return (
+    <>
+      <button
+        type="button"
+        onMouseEnter={(e) => !pop?.pinned && show(e, false)}
+        onMouseLeave={() => setPop((p) => (p?.pinned ? p : null))}
+        onClick={(e) => {
+          e.stopPropagation();
+          show(e, true);
+        }}
+        className="font-semibold text-mint-700 underline decoration-dotted underline-offset-4 cursor-pointer"
+        title="點擊查看未完成人員名單"
+      >
+        {rate}%
+      </button>
+      {pop &&
+        createPortal(
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ position: 'fixed', top: pop.y, right: Math.max(8, window.innerWidth - pop.x), zIndex: 60 }}
+            className="w-72 max-w-[calc(100vw-16px)] max-h-72 overflow-y-auto rounded-xl bg-white border border-forest-100 shadow-xl p-3 text-left"
+          >
+            <p className="text-xs font-semibold text-forest-900 mb-2">
+              {title}　未完成 {pending.length} 人
+            </p>
+            <ul className="space-y-1">
+              {pending.map((p, i) => (
+                <li key={i} className="flex items-center justify-between gap-2 text-xs text-forest-700">
+                  <span className="font-medium">{p.name}</span>
+                  <span className="text-forest-400 truncate">{p.store}・{p.position}</span>
+                </li>
+              ))}
+            </ul>
+          </div>,
+          document.body
+        )}
+    </>
+  );
+}
+
 function ExamsSection({
   regularEmps,
+  allEmps,
   defs,
   exams,
 }: {
   regularEmps: EmployeeRow[];
+  allEmps: EmployeeRow[];
   defs: DirectData['courseDefs'];
   exams: ExamRecord[];
   courses: CourseRecord[];
@@ -544,7 +617,63 @@ function ExamsSection({
     return { totalPeople: uniquePeople, totalExams: total, completionRate, avg, passed };
   }, [regularExams, regularEmps]);
 
-  // 依考試科目：大標列出「門市」，再依該門市統計
+  // 全門市加總：列出所有考試科目（含課程同列合併的考試），應受測對象與課程區相同
+  const subjectOverview = useMemo(() => {
+    return defs
+      .filter((d) => d.hasExam)
+      .map((d) => {
+        const need = courseLevel(d);
+        const eligible = allEmps.filter((emp) => empLevel(emp) >= need);
+        const dk = normalizeKey(d.name);
+        const match = (ex: ExamRecord) => {
+          const sk = normalizeKey(ex.subject);
+          return !!sk && (sk === dk || sk.includes(dk) || dk.includes(sk));
+        };
+        const byName = new Map<string, ExamRecord[]>();
+        for (const ex of exams) {
+          if (!match(ex)) continue;
+          const k = normalizeKey(ex.name);
+          const arr = byName.get(k) ?? [];
+          arr.push(ex);
+          byName.set(k, arr);
+        }
+        const pending = eligible.filter((e) => !byName.has(normalizeKey(e.name)));
+        const done = eligible.length - pending.length;
+        const scores = eligible.flatMap((e) => byName.get(normalizeKey(e.name)) ?? []).map((x) => x.score);
+        const avg = scores.length > 0 ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : 0;
+        const rate = eligible.length > 0 ? Math.round((done / eligible.length) * 100) : 0;
+        return {
+          name: d.name,
+          passScore: d.passScore,
+          shouldTake: eligible.length,
+          done,
+          rate,
+          avg,
+          pending: pending.map((e) => ({ name: e.name, store: e.store, position: e.position })),
+        };
+      });
+  }, [defs, allEmps, exams]);
+
+  // 每人每科的最高成績
+  const bestOf = (list: ExamRecord[]) => {
+    const best = new Map<string, { name: string; subject: string; score: number; passScore: number; passed: boolean; tries: number }>();
+    for (const e of list) {
+      const k = `${normalizeKey(e.name)}|${normalizeKey(e.subject)}`;
+      const cur = best.get(k);
+      if (!cur) best.set(k, { name: e.name, subject: e.subject, score: e.score, passScore: e.passScore, passed: e.score >= e.passScore, tries: 1 });
+      else {
+        cur.tries += 1;
+        if (e.score > cur.score) {
+          cur.score = e.score;
+          cur.passScore = e.passScore;
+          cur.passed = e.score >= e.passScore;
+        }
+      }
+    }
+    return Array.from(best.values());
+  };
+
+  // 依考試科目：依門市分組，每位考生一列（比照課程區的課程搜尋）
   const subjectStoreGroups = useMemo(() => {
     if (mode !== 'subject' || !subjectQuery) return [];
     const scoped = regularExams.filter(
@@ -553,48 +682,33 @@ function ExamsSection({
         e.subject.includes(subjectQuery) ||
         subjectQuery.includes(e.subject)
     );
-    const byStore = new Map<string, ExamRecord[]>();
-    for (const e of scoped) {
-      const store = empStoreMap.get(normalizeKey(e.name)) ?? e.store;
+    const byStore = new Map<string, ReturnType<typeof bestOf>>();
+    for (const r of bestOf(scoped)) {
+      const store = empStoreMap.get(normalizeKey(r.name)) ?? '—';
       const arr = byStore.get(store) ?? [];
-      arr.push(e);
+      arr.push(r);
       byStore.set(store, arr);
     }
     return Array.from(byStore.entries())
-      .map(([store, storeExams]) => {
-        const uniquePeople = new Set(storeExams.map((e) => e.name)).size;
-        const storeEmpCount = regularEmps.filter((e) => e.store === store).length;
-        const completionRate = storeEmpCount > 0 ? Math.round((uniquePeople / storeEmpCount) * 100) : 0;
-        const avg = storeExams.length > 0 ? Math.round(storeExams.reduce((s, e) => s + e.score, 0) / storeExams.length) : 0;
-        const failed = bestScoreFailed(storeExams);
-        return { store, uniquePeople, completionRate, avg, failed };
-      })
+      .map(([store, people]) => ({
+        store,
+        people: people.sort((a, b) => a.name.localeCompare(b.name, 'zh')),
+      }))
       .sort((a, b) => a.store.localeCompare(b.store, 'zh'));
-  }, [mode, subjectQuery, regularExams, empStoreMap, regularEmps]);
+  }, [mode, subjectQuery, regularExams, empStoreMap]);
 
-  // 依門市：大標列出「考試科目」，再依該科目統計
+  // 依門市：每位員工一列，列出已考科目與最高分（比照課程區的門市搜尋）
   const storeSubjectGroups = useMemo(() => {
     if (mode !== 'store' || !storeQuery) return [];
-    const storeEmpNameKeys = new Set(
-      regularEmps.filter((e) => e.store === storeQuery).map((e) => normalizeKey(e.name))
-    );
-    const scoped = regularExams.filter((e) => storeEmpNameKeys.has(normalizeKey(e.name)));
-    const bySubject = new Map<string, ExamRecord[]>();
-    for (const e of scoped) {
-      const arr = bySubject.get(e.subject) ?? [];
-      arr.push(e);
-      bySubject.set(e.subject, arr);
-    }
-    return Array.from(bySubject.entries())
-      .map(([subject, subjectExams]) => {
-        const uniquePeople = new Set(subjectExams.map((e) => e.name)).size;
-        const storeEmpCount = storeEmpNameKeys.size;
-        const completionRate = storeEmpCount > 0 ? Math.round((uniquePeople / storeEmpCount) * 100) : 0;
-        const avg = subjectExams.length > 0 ? Math.round(subjectExams.reduce((s, e) => s + e.score, 0) / subjectExams.length) : 0;
-        const failed = bestScoreFailed(subjectExams);
-        return { subject, uniquePeople, completionRate, avg, failed };
-      })
-      .sort((a, b) => a.subject.localeCompare(b.subject, 'zh'));
+    const storeEmps = regularEmps.filter((e) => e.store === storeQuery);
+    const keys = new Set(storeEmps.map((e) => normalizeKey(e.name)));
+    const results = bestOf(regularExams.filter((e) => keys.has(normalizeKey(e.name))));
+    const byEmp = new Map<string, { name: string; items: ReturnType<typeof bestOf> }>();
+    for (const e of storeEmps) byEmp.set(normalizeKey(e.name), { name: e.name, items: [] });
+    for (const r of results) byEmp.get(normalizeKey(r.name))?.items.push(r);
+    return Array.from(byEmp.values())
+      .filter((r) => r.items.length > 0)
+      .sort((a, b) => a.name.localeCompare(b.name, 'zh'));
   }, [mode, storeQuery, regularExams, regularEmps]);
 
   return (
@@ -641,8 +755,39 @@ function ExamsSection({
           <StatBox icon={Award} label="平均分數" value={`${overall.avg}`} unit="分" />
         </div>
       )}
+      {mode === 'overview' && (
+        <div className="overflow-x-auto mt-5">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="bg-forest-50/40 text-left text-xs text-forest-600">
+                <th className="px-4 py-3 font-semibold">考試科目</th>
+                <th className="px-4 py-3 font-semibold text-right">及格門檻</th>
+                <th className="px-4 py-3 font-semibold text-right">應考人數</th>
+                <th className="px-4 py-3 font-semibold text-right">已考人數</th>
+                <th className="px-4 py-3 font-semibold text-right">完成率</th>
+                <th className="px-4 py-3 font-semibold text-right">平均分數</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-forest-50">
+              {subjectOverview.map((c) => (
+                <tr key={c.name} className="hover:bg-forest-50/30 transition-colors">
+                  <td className="px-4 py-3 font-medium text-forest-900">{c.name}</td>
+                  <td className="px-4 py-3 text-right text-forest-800">{c.passScore} 分</td>
+                  <td className="px-4 py-3 text-right text-forest-800">{c.shouldTake}</td>
+                  <td className="px-4 py-3 text-right text-forest-800">{c.done}</td>
+                  <td className="px-4 py-3 text-right"><RateCell rate={c.rate} title={c.name} pending={c.pending} /></td>
+                  <td className="px-4 py-3 text-right text-forest-800">{c.done > 0 ? `${c.avg} 分` : '—'}</td>
+                </tr>
+              ))}
+              {subjectOverview.length === 0 && (
+                <tr><td colSpan={6} className="px-4 py-8 text-center text-sm text-forest-500">尚無考試科目</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
 
-      {/* 依考試科目：大標列出門市 */}
+      {/* 依考試科目：依門市分組，每位考生一列 */}
       {mode === 'subject' && subjectQuery && (
         <div className="space-y-4">
           <div className="text-xs text-forest-500 px-1">及格門檻：{passScoreOf(subjectQuery)} 分</div>
@@ -651,16 +796,33 @@ function ExamsSection({
               <div className="px-4 py-2.5 bg-forest-50/50 border-b border-forest-100 flex items-center gap-2">
                 <Store className="w-4 h-4 text-forest-500" />
                 <span className="text-sm font-semibold text-forest-800">{g.store}</span>
-                <span className="text-xs text-forest-400 ml-auto">{g.uniquePeople} 人</span>
+                <span className="text-xs text-forest-400 ml-auto">{g.people.length} 人</span>
               </div>
-              <div className="p-4">
-                <div className="grid grid-cols-3 gap-3 mb-4">
-                  <MiniStat label="考試人數" value={g.uniquePeople} unit="人" />
-                  <MiniStat label="完成率" value={g.completionRate} unit="%" />
-                  <MiniStat label="平均分數" value={g.avg} unit="分" />
+              <table className="w-full text-sm">
+                <tbody className="divide-y divide-forest-50">
+                  {g.people.map((p, i) => (
+                    <tr key={`${p.name}-${i}`} className="hover:bg-forest-50/30 transition-colors">
+                      <td className="px-4 py-2.5 font-medium text-forest-900">{p.name}</td>
+                      <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                        <span className={`font-bold ${p.passed ? 'text-mint-700' : 'text-red-600'}`}>{p.score} 分</span>
+                        <span className={`ml-2 text-xs px-2 py-0.5 rounded-md border ${p.passed ? 'bg-mint-50 border-mint-100 text-mint-700' : 'bg-red-50 border-red-100 text-red-600'}`}>
+                          {p.passed ? '及格' : '不及格'}
+                        </span>
+                        {p.tries > 1 && <span className="ml-2 text-xs text-forest-400">共 {p.tries} 次</span>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {g.people.some((p) => !p.passed) && (
+                <div className="p-4 border-t border-forest-100">
+                  <FailedList
+                    items={g.people
+                      .filter((p) => !p.passed)
+                      .map((p) => ({ name: p.name, subject: p.subject, store: g.store, bestScore: p.score, passScore: p.passScore }))}
+                  />
                 </div>
-                {g.failed.length > 0 && <FailedList items={g.failed} />}
-              </div>
+              )}
             </div>
           ))}
           {subjectStoreGroups.length === 0 && (
@@ -669,28 +831,52 @@ function ExamsSection({
         </div>
       )}
 
-      {/* 依門市：大標列出考試科目 */}
+      {/* 依門市：每位員工一列，列出已考科目 */}
       {mode === 'store' && storeQuery && (
-        <div className="space-y-4">
-          {storeSubjectGroups.map((g) => (
-            <div key={g.subject} className="rounded-xl border border-forest-100 overflow-hidden">
-              <div className="px-4 py-2.5 bg-forest-50/50 border-b border-forest-100 flex items-center gap-2">
-                <Award className="w-4 h-4 text-mint-500" />
-                <span className="text-sm font-semibold text-forest-800">{g.subject}</span>
-                <span className="text-xs text-forest-400 ml-auto">及格門檻 {passScoreOf(g.subject)} 分</span>
-              </div>
-              <div className="p-4">
-                <div className="grid grid-cols-3 gap-3 mb-4">
-                  <MiniStat label="考試人數" value={g.uniquePeople} unit="人" />
-                  <MiniStat label="完成率" value={g.completionRate} unit="%" />
-                  <MiniStat label="平均分數" value={g.avg} unit="分" />
-                </div>
-                {g.failed.length > 0 && <FailedList items={g.failed} />}
-              </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="bg-forest-50/40 text-left text-xs text-forest-600">
+                <th className="px-4 py-3 font-semibold">姓名</th>
+                <th className="px-4 py-3 font-semibold">考試清單</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-forest-50">
+              {storeSubjectGroups.map((r) => (
+                <tr key={r.name} className="hover:bg-forest-50/30 transition-colors align-top">
+                  <td className="px-4 py-3 font-medium text-forest-900 whitespace-nowrap">{r.name}</td>
+                  <td className="px-4 py-3">
+                    <div className="flex flex-wrap gap-1.5">
+                      {r.items.map((c, i) => (
+                        <span
+                          key={`${c.subject}-${i}`}
+                          className={`inline-flex items-center gap-1 text-xs border px-2 py-1 rounded-md ${
+                            c.passed ? 'bg-mint-50 border-mint-100 text-forest-700' : 'bg-red-50 border-red-100 text-red-700'
+                          }`}
+                        >
+                          {c.subject}
+                          <span className={`font-semibold ${c.passed ? 'text-mint-700' : 'text-red-600'}`}>· {c.score} 分</span>
+                        </span>
+                      ))}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              {storeSubjectGroups.length === 0 && (
+                <tr><td colSpan={2} className="px-4 py-8 text-center text-sm text-forest-500">尚無考試紀錄</td></tr>
+              )}
+            </tbody>
+          </table>
+          {storeSubjectGroups.some((r) => r.items.some((c) => !c.passed)) && (
+            <div className="mt-4">
+              <FailedList
+                items={storeSubjectGroups.flatMap((r) =>
+                  r.items
+                    .filter((c) => !c.passed)
+                    .map((c) => ({ name: r.name, subject: c.subject, store: storeQuery, bestScore: c.score, passScore: c.passScore }))
+                )}
+              />
             </div>
-          ))}
-          {storeSubjectGroups.length === 0 && (
-            <p className="text-sm text-forest-500 py-8 text-center">尚無考試紀錄</p>
           )}
         </div>
       )}
