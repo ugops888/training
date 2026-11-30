@@ -504,7 +504,8 @@ export function buildPromotionAdvice(
         type: 'promote_to_leader',
         message: '已修完匠心之章課程，建議晉升組長',
       });
-    } else if (basicDone) {
+    } else if (basicDone && artisanDefs.some(doneDef)) {
+      // 已修完基礎、且匠心之章至少上過一堂，才列入進修建議；一堂都沒上就不列入
       advices.push({
         name: emp.name,
         store: emp.store,
@@ -546,7 +547,8 @@ export function buildPromotionAdvice(
         type: 'promote_to_manager',
         message: '已修完領航之章課程，建議晉升店長',
       });
-    } else if (leaderDefs.length > 0) {
+    } else if (leaderDefs.some(doneDef)) {
+      // 領航之章至少上過一堂，才列入進修建議；一堂都沒上就不列入
       const left = leaderDefs.filter((d) => !doneDef(d));
       advices.push({
         name: emp.name,

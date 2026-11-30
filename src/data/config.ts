@@ -15,4 +15,4 @@ export const LOGIN_IMAGE_RIGHT_FILE = 'login-image-right.jpg'; // 登入畫面�
 export const BRAND_GREEN = '#008000';
 
 // 版本代號：顯示在左側選單最下方，用來確認網站是否已更新到最新版
-export const APP_VERSION = 'v2026.11.30-d';
+export const APP_VERSION = 'v2026.11.30-e';
