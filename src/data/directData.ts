@@ -405,7 +405,8 @@ async function fetchExamRecords(defs: CourseExamDef[]): Promise<ExamRecord[]> {
 }
 
 export async function fetchDirectData(): Promise<DirectData> {
-  const defs = await fetchCourseDefs(true);
+  // 類別為「操作SOP」的課程不納入儀表板統計
+  const defs = (await fetchCourseDefs(true)).filter((d) => !/操作\s*SOP/i.test(d.category));
   const [{ employees, active, stores }, courses, exams, storeOrder] = await Promise.all([
     fetchEmployees(),
     fetchCourseRecords(defs),
@@ -437,7 +438,7 @@ export function getFoodSafetyCourseDate(name: string, exams: ExamRecord[]): stri
   return foodExams.length > 0 ? foodExams[0].examDate : null;
 }
 
-// --- 輔助：比對學員是否完成某課程（含食安特殊規則）---
+// --- 輔助：比對學員是否完成某課程（以簽到紀錄為準；考試另看考試紀錄）---
 export function hasCompletedCourse(
   name: string,
   courseName: string,
@@ -446,10 +447,6 @@ export function hasCompletedCourse(
 ): boolean {
   const nk = normalizeKey(name);
   const ck = normalizeKey(courseName);
-  // 食安特殊規則：只要有考試紀錄即視為完課
-  if (ck.includes('食安') || ck.includes('食品安全')) {
-    return exams.some((e) => normalizeKey(e.name) === nk && (e.subject.includes('食安') || e.subject.includes('食品安全')));
-  }
   return courses.some((c) => normalizeKey(c.name) === nk && normalizeKey(c.courseName) === ck);
 }
 

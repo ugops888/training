@@ -44,7 +44,7 @@ export default function TrainingTab({ data }: Props) {
         exams={exams}
       />
       <CoursesSection
-        regularEmps={regularEmps}
+        regularEmps={activeEmployees}
         defs={courseDefs}
         courses={courses}
         exams={exams}
@@ -215,15 +215,6 @@ function CoursesSection({
     const storeEmps = regularEmps.filter((e) => e.store === storeQuery);
     const storeEmpNameKeys = new Set(storeEmps.map((e) => normalizeKey(e.name)));
     const records = courses.filter((c) => storeEmpNameKeys.has(normalizeKey(c.name)));
-    // 食安（以考試紀錄視為參訓）
-    const foodEmpNames = new Set(
-      storeEmps
-        .filter((e) =>
-          exams.some((ex) => normalizeKey(ex.name) === normalizeKey(e.name) && (ex.subject.includes('食安') || ex.subject.includes('食品安全')))
-        )
-        .map((e) => e.name)
-    );
-
     // 以人員為主分組
     const byEmp = new Map<string, { name: string; courses: { name: string; period: string }[] }>();
     for (const e of storeEmps) {
@@ -232,12 +223,6 @@ function CoursesSection({
     for (const c of records) {
       const arr = byEmp.get(c.name);
       if (arr) arr.courses.push({ name: c.courseName, period: c.period });
-    }
-    for (const name of foodEmpNames) {
-      const arr = byEmp.get(name);
-      if (arr && !arr.courses.some((c) => c.name === '食品安全')) {
-        arr.courses.push({ name: '食品安全', period: '—' });
-      }
     }
     return Array.from(byEmp.values())
       .filter((r) => r.courses.length > 0)

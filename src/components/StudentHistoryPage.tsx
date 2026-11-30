@@ -159,37 +159,8 @@ function StudentDetail({ match, direct }: { match: Match; direct: DirectData }) 
     [exams, passScoreOf]
   );
 
-  // 食安完課日期：無簽到表，以考試時間戳記為準
-  const foodSafetyCourseDate = useMemo(() => {
-    const foodExam = regradedExams
-      .filter((e) => e.examName.includes('食安') || e.examName.includes('食品安全'))
-      .sort((a, b) => a.examDate.localeCompare(b.examDate))[0];
-    return foodExam?.examDate ?? null;
-  }, [regradedExams]);
-
-  // 課程紀錄：補入食安完課日期
-  const mergedCourses = useMemo(() => {
-    const hasFoodSafetyCourse = courses.some((c) => c.courseName.includes('食安') || c.courseName.includes('食品安全'));
-    if (foodSafetyCourseDate && !hasFoodSafetyCourse) {
-      return [
-        ...courses,
-        {
-          id: `${student.id}_food`,
-          studentId: student.id,
-          courseName: '食品安全',
-          period: '—',
-          courseDate: foodSafetyCourseDate,
-          source: '課程' as const,
-        },
-      ];
-    }
-    return courses.map((c) => {
-      if ((c.courseName.includes('食安') || c.courseName.includes('食品安全')) && foodSafetyCourseDate && c.courseDate === '—') {
-        return { ...c, courseDate: foodSafetyCourseDate };
-      }
-      return c;
-    });
-  }, [courses, foodSafetyCourseDate, student.id]);
+  // 課程紀錄以簽到紀錄為準（食安亦同），考試另看考試紀錄
+  const mergedCourses = courses;
 
   // 最終合格狀態：每個科目至少一次及格
   const finalQualified = useMemo(() => {
