@@ -23,6 +23,7 @@ export interface CourseExamDef {
   signInFormUrl: string; // 簽到：Google 表單網址（選填）
   examFormUrl: string; // 考試：Google 表單網址（選填）
   description: string; // 課程說明
+  hasExam: boolean; // 「及格門檻」欄有填：課程同列合併了考試
 }
 
 export interface EmployeeRow {
@@ -160,7 +161,7 @@ async function fetchCourseDefs(includeHidden = false): Promise<CourseExamDef[]> 
     if (passRaw) {
       const m = passRaw.match(/(\d+)/);
       if (m) passScore = parseInt(m[1], 10);
-    } else if (category.includes('食安') || rawName.includes('食安')) {
+    } else if (/食安|食品(衛生)?安全/.test(`${category}${rawName}`)) {
       passScore = 80;
     }
     const required = (r[reqCol] ?? '').trim();
@@ -176,7 +177,7 @@ async function fetchCourseDefs(includeHidden = false): Promise<CourseExamDef[]> 
     if (text.includes('基礎') || text.includes('入門')) stage = '基礎';
     else if (text.includes('匠心')) stage = '匠心';
     else if (text.includes('領航') || text.includes('店長')) stage = '領航';
-    else if (text.includes('食安')) stage = '基礎';
+    else if (/食安|食品(衛生)?安全/.test(text)) stage = '基礎';
 
     defs.push({
       rawName,
@@ -191,6 +192,7 @@ async function fetchCourseDefs(includeHidden = false): Promise<CourseExamDef[]> 
       signInFormUrl,
       examFormUrl,
       description,
+      hasExam: passRaw !== '' || /測驗|考試/.test(category),
     });
   }
   return defs;
@@ -316,7 +318,7 @@ async function fetchExamRecords(defs: CourseExamDef[]): Promise<ExamRecord[]> {
     passByKey.set(normalizeKey(d.rawName), d.passScore);
   }
   const defaultPass = (subject: string): number => {
-    if (subject.includes('食安')) return 80;
+    if (/食安|食品(衛生)?安全/.test(subject)) return 80;
     return 85;
   };
   const matchDef = (subject: string): CourseExamDef | undefined => {
@@ -487,8 +489,11 @@ export function buildPromotionAdvice(
 
   // 課程：有簽到紀錄即完成；測驗項目：需通過考試
   const isExamLike = (d: CourseExamDef) => /測驗|考試/.test(d.category);
+  const passedDef = (d: CourseExamDef): boolean =>
+    hasPassedExam(emp.name, d.name, exams) || hasPassedExam(emp.name, d.rawName, exams);
+  // 測驗項目：看考試是否通過；一般課程：看簽到紀錄；課程同列有及格門檻（合併考試）時，另需考試通過
   const doneDef = (d: CourseExamDef): boolean =>
-    isExamLike(d) ? hasPassedExam(emp.name, d.name, exams) || hasPassedExam(emp.name, d.rawName, exams) : hasCompletedCourse(emp.name, d.name, courses, exams);
+    isExamLike(d) ? passedDef(d) : hasCompletedCourse(emp.name, d.name, courses, exams) && (!d.hasExam || passedDef(d));
   const completedAll = (list: CourseExamDef[]): boolean => list.length > 0 && list.every(doneDef);
 
   const pos = emp.position;

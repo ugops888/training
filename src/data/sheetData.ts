@@ -294,7 +294,7 @@ function parseExamSheet(
 
     const subjectRaw = subjectCol >= 0 ? (r[subjectCol] || '').trim() : '測驗';
     const subjectKey = normalizeKey(subjectRaw);
-    const passScore = passScoreBySubject.get(subjectKey) ?? (subjectKey.includes('食安') ? 80 : 85);
+    const passScore = passScoreBySubject.get(subjectKey) ?? (/食安|食品(衛生)?安全/.test(subjectKey) ? 80 : 85);
     const passed = score >= passScore;
 
     const raw: RawExam = {
@@ -390,7 +390,7 @@ export async function fetchSheetData(): Promise<SheetData> {
         if (m) passScore = parseInt(m[1], 10);
       } else {
         const cat = (r[catCol] ?? '').trim();
-        if (cat.includes('食安') || rawName.includes('食安')) passScore = 80;
+        if (/食安|食品(衛生)?安全/.test(`${cat}${rawName}`)) passScore = 80;
       }
       passScoreBySubject.set(normalizeKey(rawName), passScore);
     }

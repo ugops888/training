@@ -448,7 +448,7 @@ function ExamsSection({
   );
   // 考試科目下拉：僅列出「課程類別」為測驗項目的課程
   const subjects = useMemo(
-    () => defs.filter(isExamDef).map((d) => d.name).sort((a, b) => a.localeCompare(b, 'zh')),
+    () => defs.filter((d) => d.hasExam).map((d) => d.name).sort((a, b) => a.localeCompare(b, 'zh')),
     [defs]
   );
 
@@ -456,7 +456,7 @@ function ExamsSection({
     const sk = normalizeKey(subject);
     const d = defs.find((x) => normalizeKey(x.name) === sk);
     if (d) return d.passScore;
-    if (sk.includes('食安')) return 80;
+    if (/食安|食品(衛生)?安全/.test(sk)) return 80;
     return 85;
   };
 

@@ -146,7 +146,7 @@ function StudentDetail({ match, direct }: { match: Match; direct: DirectData }) 
       for (const [name, score] of byName) {
         if (subject.includes(name) || name.includes(subject)) return score;
       }
-      return subject.includes('食安') ? 80 : 85;
+      return /食安|食品(衛生)?安全/.test(subject) ? 80 : 85;
     };
   }, [courseDefs]);
 
