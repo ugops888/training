@@ -66,9 +66,10 @@ export default function TrainingTab({ data }: Props) {
 
 /* ========== 一、建議區 ========== */
 
-// 課程層級：2=店長課程、1=組長課程、0=一般正職課程
+// 課程層級：2=店長課程、1=組長課程、0=基礎等正職課程（不含計時人員）、-1=共通課程（正職以上＋計時人員）
 function courseLevel(d: { category: string; rawName: string; name: string }): number {
   const cat = d.category || '';
+  if (cat.includes('共通')) return -1;
   if (cat.includes('店長')) return 2;
   if (cat.includes('組長')) return 1;
   const t = `${cat}${d.rawName}${d.name}`;
@@ -76,8 +77,9 @@ function courseLevel(d: { category: string; rawName: string; name: string }): nu
   if (t.includes('匠心')) return 1;
   return 0;
 }
-// 員工職位層級：店長 2、組長 1、其餘正職 0
+// 員工職位層級：店長 2、組長 1、正職 0、計時人員 -1
 function empLevel(e: { position: string }): number {
+  if (/計時|兼職|工讀|時薪/.test(e.position)) return -1;
   if (e.position.includes('店長')) return 2;
   if (e.position.includes('組長')) return 1;
   return 0;
