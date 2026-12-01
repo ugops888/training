@@ -49,7 +49,7 @@ function doPost(e) {
     if (req.action === 'siteImage') return json_(siteImage_(String(req.which || '')));
     if (req.action === 'me') return json_(me_(String(req.token || '')));
     if (req.action === 'sheets') return json_(sheets_(String(req.token || ''), req.items || [], req.fresh === true));
-    if (req.action === 'sheet') return json_(sheet_(String(req.token || ''), String(req.gid || ''), req.all === true));
+    if (req.action === 'sheet') return json_(sheet_(String(req.token || ''), String(req.gid || ''), req.all === true, req.fresh === true));
     return json_({ ok: false, error: '不支援的操作' });
   } catch (err) {
     return json_({ ok: false, error: '伺服器錯誤：' + err });
@@ -94,10 +94,10 @@ function me_(token) {
   return { ok: true, role: acc.role, pages: acc.pages };
 }
 
-function sheet_(token, gid, all) {
+function sheet_(token, gid, all, fresh) {
   var acc = authenticate_(token);
   if (!acc) return { ok: false, error: '登入已過期，請重新登入', code: 'auth' };
-  var r = readOne_(acc, gid, all, null, false);
+  var r = readOne_(acc, gid, all, null, fresh);
   if (r.error) return { ok: false, error: r.error, code: r.code };
   return { ok: true, rows: r.rows };
 }
@@ -164,7 +164,7 @@ function cachePut_(gid, rows) {
   try {
     var text = JSON.stringify(rows);
     var n = Math.ceil(text.length / CACHE_CHUNK);
-    if (n > 90) return; // 太大就不快取（putAll 一次最多 100 筆）
+    if (n > 10) return; // 大分頁不快取（寫入快取本身要花時間，反而拖慢第一次載入）
     var cache = CacheService.getScriptCache();
     var obj = {};
     for (var i = 0; i < n; i++) obj['sh:' + gid + ':' + i] = text.substr(i * CACHE_CHUNK, CACHE_CHUNK);

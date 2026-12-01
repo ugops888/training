@@ -107,15 +107,27 @@ function Main({ account, onLogout }: { account: Account; onLogout: () => void })
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [toast, setToast] = useState<ToastState>({ visible: false });
 
-  // 登入後先把有權限的各頁資料一次要好（合併成同一次後端請求），之後切換頁面不必再等
+  // 登入後先載入「目前要看的頁面」，載入完成（或最多等 4 秒）後，再在背景預先載入其他有權限的頁面，
+  // 避免一開始就同時要所有頁面的資料而拖慢第一個畫面。
   useEffect(() => {
-    if (account.pages.includes('training')) prefetch('training-courses', fetchTrainingCourses);
-    if (account.pages.includes('direct')) prefetch('direct-data', fetchDirectData);
-    if (account.pages.includes('student')) {
-      prefetch('sheet-data', fetchSheetData);
-      prefetch('direct-data', fetchDirectData);
-    }
-    if (account.pages.includes('franchise')) prefetch('franchise-data', fetchFranchiseData);
+    const jobs: Record<PageId, () => Promise<unknown>> = {
+      training: () => prefetch('training-courses', fetchTrainingCourses),
+      direct: () => prefetch('direct-data', fetchDirectData),
+      franchise: () => prefetch('franchise-data', fetchFranchiseData),
+      student: () => Promise.all([prefetch('sheet-data', fetchSheetData), prefetch('direct-data', fetchDirectData)]),
+    };
+    const first = account.pages.includes(allowed[0]) ? allowed[0] : undefined;
+    if (!first) return;
+    let cancelled = false;
+    const wait = Promise.race([jobs[first](), new Promise((r) => setTimeout(r, 4000))]);
+    void wait.then(() => {
+      if (cancelled) return;
+      for (const p of allowed) if (p !== first) void jobs[p]();
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [account]);
 
   // 背景更新發現試算表內容有變動時，自動重新計算畫面

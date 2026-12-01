@@ -179,13 +179,11 @@ interface QueueItem {
 let queue: QueueItem[] = [];
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
-async function flushQueue(): Promise<void> {
-  const items = queue;
-  queue = [];
-  flushTimer = null;
-  if (items.length === 0) return;
-  const fresh = freshNext;
-  freshNext = false;
+// 每次請求最多帶幾個分頁：Apps Script 單次執行是依序讀取的，分頁太多會變慢；
+// 切成幾個小批同時送出，後端會平行處理，同時又省下重複驗證的成本。
+const BATCH_SIZE = 3;
+
+async function runBatch(items: QueueItem[], fresh: boolean): Promise<void> {
   const single = async (it: QueueItem) => {
     try {
       const res = await callApi<{ rows: string[][] }>({ action: 'sheet', token: getToken(), gid: it.gid, all: it.all });
@@ -214,6 +212,28 @@ async function flushQueue(): Promise<void> {
       items.forEach((it) => it.reject(e));
     }
   }
+}
+
+async function flushQueue(): Promise<void> {
+  const items = queue;
+  queue = [];
+  flushTimer = null;
+  if (items.length === 0) return;
+  const fresh = freshNext;
+  freshNext = false;
+  // 每個分頁各發一個請求、同時進行（Apps Script 會平行處理，比合併成一次序列讀取快）
+  await Promise.all(
+    items.map(async (it) => {
+      const t0 = performance.now();
+      try {
+        const res = await callApi<{ rows: string[][] }>({ action: 'sheet', token: getToken(), gid: it.gid, all: it.all, fresh });
+        console.info(`[載入計時] 分頁 ${it.gid}${it.all ? '(全部)' : ''}：${Math.round(performance.now() - t0)} ms，${res.rows.length} 列`);
+        it.resolve(res.rows);
+      } catch (e) {
+        it.reject(e);
+      }
+    })
+  );
 }
 
 // 實際向後端要資料（同一分頁同時只會有一個請求；同一時間要的多個分頁合併成一次）
