@@ -1,4 +1,5 @@
-import { Users, UserCheck, UserPlus, Store, Loader2, AlertCircle, BookOpen } from 'lucide-react';
+import { Users, UserCheck, UserPlus, Store, AlertCircle, BookOpen } from 'lucide-react';
+import DataLoading from './DataLoading';
 import { useState } from 'react';
 import { fetchDirectData, type DirectData, type EmployeeRow } from '../data/directData';
 import { useCachedData } from '../data/swrCache';
@@ -10,12 +11,7 @@ export default function DirectDashboardPage() {
   const { data, loading, error } = useCachedData<DirectData>('direct-data', fetchDirectData);
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center py-20 text-forest-600">
-        <Loader2 className="w-6 h-6 animate-spin mr-2" />
-        正在從 Google 試算表載入直營訓練資料...
-      </div>
-    );
+    return <DataLoading />;
   }
 
   if (error) {

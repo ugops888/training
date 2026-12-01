@@ -1,6 +1,7 @@
 import { USE_DEMO_DATA } from './config';
 import { getDemoSheet } from './demoData';
 import { callApi, getToken, getRole, ApiError } from './api';
+import { storeLoadAll, storePut, storeClear } from './sheetStore';
 import { filterCourseRows } from './courseAccess';
 
 export interface SheetStudent {
@@ -135,11 +136,38 @@ export function parseCSV(text: string): string[][] {
   return rows;
 }
 
-// --- 資料分頁讀取：快取 + 同時發出的請求合併成一次呼叫 ---
+// --- 資料分頁讀取：快取 + 同時發出的請求合併成一次呼叫 + 先用舊資料立刻顯示再背景更新 ---
 const sheetCache = new Map<string, { rows: string[][]; ts: number }>();
-const SHEET_TTL_MS = 60_000; // 60 秒內重複請求同一分頁直接用快取
+const SHEET_TTL_MS = 60_000; // 60 秒內視為新鮮；超過則先回傳舊資料，同時背景更新
 const inflight = new Map<string, Promise<string[][]>>();
+const revalidating = new Set<string>();
 let freshNext = false; // 「更新數據」後的下一次請求，要求後端略過它的快取
+let warm: Promise<void> | null = null;
+let gen = 0; // 每次清除暫存就加一；清除前發出的請求，回來時不再寫入暫存
+let onSheetsChanged: (() => void) | null = null;
+let changedTimer: ReturnType<typeof setTimeout> | null = null;
+
+// 背景更新發現資料有變動時，通知畫面重新計算
+export function setSheetsChangedHandler(fn: (() => void) | null) {
+  onSheetsChanged = fn;
+}
+function notifyChanged() {
+  if (changedTimer) return;
+  changedTimer = setTimeout(() => {
+    changedTimer = null;
+    onSheetsChanged?.();
+  }, 300);
+}
+
+// 開啟頁面（已有登入狀態）時，把上次存在本機的資料載入記憶體
+export function warmSheetCache(): void {
+  if (USE_DEMO_DATA || warm) return;
+  warm = storeLoadAll().then((m) => {
+    m.forEach((v, k) => {
+      if (!sheetCache.has(k)) sheetCache.set(k, v);
+    });
+  });
+}
 
 interface QueueItem {
   gid: string;
@@ -188,6 +216,31 @@ async function flushQueue(): Promise<void> {
   }
 }
 
+// 實際向後端要資料（同一分頁同時只會有一個請求；同一時間要的多個分頁合併成一次）
+function network(gid: string, all: boolean, cacheKey: string): Promise<string[][]> {
+  let p = inflight.get(cacheKey);
+  if (!p) {
+    const myGen = gen;
+    p = new Promise<string[][]>((resolve, reject) => {
+      queue.push({ gid, all, key: cacheKey, resolve, reject });
+      if (!flushTimer) flushTimer = setTimeout(() => void flushQueue(), 20);
+    })
+      .then((rows) => {
+        if (myGen === gen) {
+          const ts = Date.now();
+          sheetCache.set(cacheKey, { rows, ts });
+          void storePut(cacheKey, { rows, ts });
+        }
+        return rows;
+      })
+      .finally(() => {
+        inflight.delete(cacheKey);
+      });
+    inflight.set(cacheKey, p);
+  }
+  return p;
+}
+
 export async function fetchSheet(gid: string, opts?: { all?: boolean }): Promise<string[][]> {
   const all = !!opts?.all;
   // 預覽模式：回傳內建虛擬資料（切換請改 src/data/config.ts）
@@ -196,28 +249,25 @@ export async function fetchSheet(gid: string, opts?: { all?: boolean }): Promise
     const demo = getDemoSheet(gid);
     return gid === '2124489402' && !all ? filterCourseRows(demo, getRole()) : demo;
   }
+  if (warm) await warm;
   const cacheKey = all ? `${gid}:all` : gid;
   const cached = sheetCache.get(cacheKey);
-  if (cached && Date.now() - cached.ts < SHEET_TTL_MS) {
+  if (cached) {
+    if (Date.now() - cached.ts >= SHEET_TTL_MS && !revalidating.has(cacheKey)) {
+      // 舊資料先給畫面用，背景更新；若內容有變動再通知畫面重算
+      revalidating.add(cacheKey);
+      const before = JSON.stringify(cached.rows);
+      network(gid, all, cacheKey)
+        .then((rows) => {
+          if (JSON.stringify(rows) !== before) notifyChanged();
+        })
+        .catch(() => undefined)
+        .finally(() => revalidating.delete(cacheKey));
+    }
     return cached.rows.map((r) => r.slice());
   }
-  let p = inflight.get(cacheKey);
-  if (!p) {
-    // 由 Apps Script 後端驗證登入憑證與頁面權限後才回傳資料；同一時間要的多個分頁合併成一次請求
-    p = new Promise<string[][]>((resolve, reject) => {
-      queue.push({ gid, all, key: cacheKey, resolve, reject });
-      if (!flushTimer) flushTimer = setTimeout(() => void flushQueue(), 20);
-    })
-      .then((rows) => {
-        sheetCache.set(cacheKey, { rows, ts: Date.now() });
-        return rows;
-      })
-      .finally(() => {
-        inflight.delete(cacheKey);
-      });
-    inflight.set(cacheKey, p);
-  }
-  const rows = await p;
+  // 由 Apps Script 後端驗證登入憑證與頁面權限後才回傳資料
+  const rows = await network(gid, all, cacheKey);
   return rows.map((r) => r.slice());
 }
 
@@ -226,10 +276,18 @@ export function prefetchSheets(gids: string[]): void {
   for (const g of gids) fetchSheet(g).catch(() => undefined);
 }
 
-// 強制清除 HTTP 快取（供「更新數據」按鈕使用）
+// 清掉所有暫存（登出、登入過期、「更新數據」按鈕）；下一次讀取一定會向後端要最新資料
 export function clearSheetCache(): void {
+  gen++;
   sheetCache.clear();
+  void storeClear();
   freshNext = true;
+}
+
+// 開啟頁面時沒有登入狀態：只清掉本機暫存
+export function clearPersistedSheets(): void {
+  gen++;
+  void storeClear();
 }
 
 export function normalizeDate(s: string): string {

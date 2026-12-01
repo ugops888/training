@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import DataLoading from './DataLoading';
 import {
   Search,
   Store,
@@ -11,7 +12,6 @@ import {
   XCircle,
   IdCard,
   TrendingUp,
-  Loader2,
   AlertCircle,
   Hash,
 } from 'lucide-react';
@@ -70,12 +70,7 @@ export default function StudentHistoryPage() {
   };
 
   if (loading || directLoading) {
-    return (
-      <div className="flex items-center justify-center py-20 text-forest-600">
-        <Loader2 className="w-6 h-6 animate-spin mr-2" />
-        正在從 Google 試算表載入全部資料（含人員、課程、考試）...
-      </div>
-    );
+    return <DataLoading />;
   }
 
   if (error) {

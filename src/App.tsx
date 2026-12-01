@@ -1,8 +1,8 @@
 import { useState, useCallback, useEffect } from 'react';
-import { RefreshCw, CheckCircle2, AlertCircle, Loader2 } from 'lucide-react';
+import { RefreshCw, CheckCircle2, AlertCircle } from 'lucide-react';
 import LoginPage from './components/LoginPage';
-import { login, restoreSession, loadSession, clearSession, type Account } from './data/auth';
-import { setUnauthorizedHandler } from './data/api';
+import { login, restoreSession, loadSession, loadSavedAccount, clearSession, type Account } from './data/auth';
+import { setUnauthorizedHandler, ApiError } from './data/api';
 import { initSiteImages } from './data/siteImages';
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
@@ -10,8 +10,9 @@ import DirectDashboardPage from './components/DirectDashboardPage';
 import StudentHistoryPage from './components/StudentHistoryPage';
 import FranchiseDashboardPage, { FranchiseLoading, FranchiseError } from './components/FranchiseDashboardPage';
 import TrainingPlatformPage from './components/TrainingPlatformPage';
-import { fetchFranchiseData, clearSheetCache, type FranchiseData } from './data/sheetData';
-import { useCachedData, invalidateAll, clearStore } from './data/swrCache';
+import { fetchFranchiseData, fetchSheetData, clearSheetCache, clearPersistedSheets, warmSheetCache, setSheetsChangedHandler, type FranchiseData } from './data/sheetData';
+import { fetchDirectData, fetchTrainingCourses } from './data/directData';
+import { useCachedData, invalidateAll, clearStore, prefetch } from './data/swrCache';
 import type { PageId } from './types';
 
 const COPYRIGHT_NOTICE = '《聯發國際餐飲事業股份有限公司著作權所有，侵害必究，機密資料禁止外流》';
@@ -24,8 +25,13 @@ type ToastState =
   | { visible: true; type: 'error'; message: string };
 
 export default function App() {
-  const [account, setAccount] = useState<Account | null>(null);
-  const [checking, setChecking] = useState(() => !!loadSession());
+  // 重新整理時先用上次記住的身分直接顯示畫面，不必等後端確認
+  const [account, setAccount] = useState<Account | null>(() => {
+    const saved = loadSavedAccount();
+    if (saved) warmSheetCache();
+    else clearPersistedSheets();
+    return saved;
+  });
 
   useEffect(() => {
     initSiteImages();
@@ -36,11 +42,21 @@ export default function App() {
     if (!loadSession()) return;
     restoreSession()
       .then((acc) => {
-        if (acc) setAccount(acc);
-        else clearSession();
+        if (acc) {
+          setAccount((prev) =>
+            prev && prev.role === acc.role && prev.pages.join() === acc.pages.join() ? prev : acc
+          );
+        } else {
+          clearSession();
+          clearSheetCache();
+          clearStore();
+          setAccount(null);
+        }
       })
-      .catch(() => clearSession())
-      .finally(() => setChecking(false));
+      .catch((e) => {
+        // 憑證失效時會由 unauthorized handler 登出；單純網路不穩則保留目前畫面
+        if (!(e instanceof ApiError) || e.code === 'auth') return;
+      });
   }, []);
 
   // 憑證過期或密碼被更換時，自動回到登入頁
@@ -72,13 +88,6 @@ export default function App() {
     setAccount(null);
   }, []);
 
-  if (checking) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[#f5f8f6] text-forest-500">
-        <Loader2 className="w-6 h-6 animate-spin" />
-      </div>
-    );
-  }
   if (!account) return <LoginPage onSubmit={handleLogin} />;
   return <Main account={account} onLogout={handleLogout} />;
 }
@@ -98,7 +107,25 @@ function Main({ account, onLogout }: { account: Account; onLogout: () => void })
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [toast, setToast] = useState<ToastState>({ visible: false });
 
+  // 登入後先把有權限的各頁資料一次要好（合併成同一次後端請求），之後切換頁面不必再等
+  useEffect(() => {
+    if (account.pages.includes('training')) prefetch('training-courses', fetchTrainingCourses);
+    if (account.pages.includes('direct')) prefetch('direct-data', fetchDirectData);
+    if (account.pages.includes('student')) {
+      prefetch('sheet-data', fetchSheetData);
+      prefetch('direct-data', fetchDirectData);
+    }
+    if (account.pages.includes('franchise')) prefetch('franchise-data', fetchFranchiseData);
+  }, [account]);
+
+  // 背景更新發現試算表內容有變動時，自動重新計算畫面
+  useEffect(() => {
+    setSheetsChangedHandler(() => void invalidateAll());
+    return () => setSheetsChangedHandler(null);
+  }, []);
+
   const handleRefresh = useCallback(() => {
+    clearSheetCache(); // 略過本機與後端的暫存，直接讀試算表最新內容
     setToast({ visible: true, type: 'loading', message: '正在重新抓取所有分頁最新資料...' });
     invalidateAll()
       .then((ok) => {

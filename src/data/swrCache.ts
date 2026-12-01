@@ -68,6 +68,13 @@ export function clearStore(): void {
   store.clear();
 }
 
+// 預先載入（登入後先把各頁資料要好，切換頁面時就不用再等）
+export function prefetch<T>(key: string, fetcher: () => Promise<T>): void {
+  const cur = store.get(key) as Entry<T> | undefined;
+  if (cur && (cur.data || cur.loading)) return;
+  doFetch(key, fetcher).catch(() => undefined);
+}
+
 export function invalidateAll(): Promise<boolean> {
   const keys = Array.from(store.keys());
   if (keys.length === 0) return Promise.resolve(true);

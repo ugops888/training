@@ -17,6 +17,7 @@ const PAGE_HEADERS: Record<string, PageId> = {
 };
 
 const KEY = 'tp-session-token';
+const ACC_KEY = 'tp-session-account';
 const DEMO_PREFIX = 'demo:';
 
 export function saveSession(t: string) {
@@ -25,8 +26,23 @@ export function saveSession(t: string) {
 export function loadSession(): string {
   try { return sessionStorage.getItem(KEY) ?? ''; } catch { return ''; }
 }
+function saveAccount(a: Account) {
+  try { sessionStorage.setItem(ACC_KEY, JSON.stringify(a)); } catch { /* ignore */ }
+}
+/** 同一個分頁重新整理時，直接用上次記住的身分與頁面權限先顯示畫面（背景再向後端確認）。 */
+export function loadSavedAccount(): Account | null {
+  const t = loadSession();
+  if (!t) return null;
+  try {
+    const a = JSON.parse(sessionStorage.getItem(ACC_KEY) ?? 'null') as Account | null;
+    if (!a || !Array.isArray(a.pages)) return null;
+    if (!USE_DEMO_DATA) setToken(t);
+    setRole(a.role);
+    return a;
+  } catch { return null; }
+}
 export function clearSession() {
-  try { sessionStorage.removeItem(KEY); } catch { /* ignore */ }
+  try { sessionStorage.removeItem(KEY); sessionStorage.removeItem(ACC_KEY); } catch { /* ignore */ }
   setToken('');
   setRole('');
 }
@@ -55,6 +71,7 @@ export async function login(password: string): Promise<Account | null> {
     const acc = demoLogin(pw);
     if (acc) {
       saveSession(DEMO_PREFIX + pw);
+      saveAccount(acc);
       setRole(acc.role);
     }
     return acc;
@@ -63,7 +80,10 @@ export async function login(password: string): Promise<Account | null> {
     const res = await callApi<{ token: string; role: string; pages: PageId[] }>({ action: 'login', password: pw });
     setToken(res.token);
     saveSession(res.token);
-    return { role: res.role, pages: res.pages };
+    const acc = { role: res.role, pages: res.pages };
+    saveAccount(acc);
+    setRole(res.role);
+    return acc;
   } catch (e) {
     if (e instanceof ApiError && e.code === 'badpw') return null;
     throw e;
@@ -76,10 +96,16 @@ export async function restoreSession(): Promise<Account | null> {
   if (!saved) return null;
   if (USE_DEMO_DATA) {
     const acc = saved.startsWith(DEMO_PREFIX) ? demoLogin(saved.slice(DEMO_PREFIX.length)) : null;
-    if (acc) setRole(acc.role);
+    if (acc) {
+      setRole(acc.role);
+      saveAccount(acc);
+    }
     return acc;
   }
   setToken(saved);
   const res = await callApi<{ role: string; pages: PageId[] }>({ action: 'me', token: saved });
-  return { role: res.role, pages: res.pages };
+  const acc = { role: res.role, pages: res.pages };
+  saveAccount(acc);
+  setRole(res.role);
+  return acc;
 }

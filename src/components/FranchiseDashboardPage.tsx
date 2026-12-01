@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Search, Store, Calendar, Users, Award, CheckCircle2, XCircle, Loader2, AlertCircle, BookOpen, Hash, MapPin } from 'lucide-react';
+import DataLoading from './DataLoading';
+import { Search, Store, Calendar, Users, Award, CheckCircle2, XCircle, AlertCircle, BookOpen, Hash, MapPin } from 'lucide-react';
 import KpiCard from './KpiCard';
 import type { FranchiseData, FranchiseExamRow } from '../data/sheetData';
 
@@ -413,12 +414,7 @@ function PersonExamCard({ name, rows }: { name: string; rows: FranchiseExamRow[]
 }
 
 export function FranchiseLoading() {
-  return (
-    <div className="flex items-center justify-center py-20 text-forest-600">
-      <Loader2 className="w-6 h-6 animate-spin mr-2" />
-      正在從 Google 試算表載入加盟體系資料...
-    </div>
-  );
+  return <DataLoading />;
 }
 
 export function FranchiseError({ message }: { message: string }) {
