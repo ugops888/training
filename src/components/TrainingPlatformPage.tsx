@@ -295,25 +295,25 @@ function VideoPlayerPanel({ course }: { course: CourseExamDef | null }) {
 /** 課程說明卡：標題、類別、時數、及格門檻與課程說明 */
 function CourseInfoCard({ course }: { course: CourseExamDef }) {
   return (
-    <div className="bg-white rounded-2xl shadow-card border border-forest-50 px-5 py-4 md:py-3 md:h-[200px] flex flex-col gap-3 overflow-hidden">
+    <div className="bg-white rounded-2xl shadow-card border border-forest-50 px-5 py-4 md:py-3 md:h-[200px] flex flex-col gap-2.5 overflow-hidden">
       {/* 第一部分：頂部標題與數據卡片 */}
       <div>
         {/* 第一行：課程主標題 */}
         <div className="flex items-start justify-between gap-3 flex-wrap">
-          <h3 className="text-xl font-bold text-forest-900 leading-snug">{course.name}</h3>
+          <h3 className="text-lg md:text-xl font-bold text-forest-900 leading-snug">{course.name}</h3>
         </div>
 
         {/* 第二行：屬性與數據膠囊卡片 */}
-        <div className="flex items-center gap-2.5 mt-3 flex-wrap">
+        <div className="flex items-center gap-2 mt-1.5 flex-wrap">
           {/* 課程類別標籤 */}
-          <span className="inline-flex items-center gap-1.5 text-sm text-forest-600">
-            <Tag className="w-4 h-4 text-mint-500" />
+          <span className="inline-flex items-center gap-1 text-xs text-forest-600">
+            <Tag className="w-3.5 h-3.5 text-mint-500" />
             <span className="font-medium">{course.category || '未分類'}</span>
           </span>
 
           {/* 訓練時數膠囊卡片 */}
-          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-mint-50 border border-mint-100 text-sm text-mint-700">
-            <Clock className="w-3.5 h-3.5" />
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-mint-50 border border-mint-100 text-xs text-mint-700">
+            <Clock className="w-3 h-3" />
             <span className="text-forest-500">訓練時數</span>
             <span className="font-semibold text-mint-800">
               {course.hours > 0 ? `${course.hours} HR` : '—'}
@@ -321,8 +321,8 @@ function CourseInfoCard({ course }: { course: CourseExamDef }) {
           </span>
 
           {/* 及格門檻膠囊卡片 */}
-          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-forest-50 border border-forest-100 text-sm text-forest-700">
-            <Award className="w-3.5 h-3.5" />
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-forest-50 border border-forest-100 text-xs text-forest-700">
+            <Award className="w-3 h-3" />
             <span className="text-forest-500">及格門檻</span>
             <span className="font-semibold text-forest-800">{course.passScore} 分</span>
           </span>
@@ -330,9 +330,9 @@ function CourseInfoCard({ course }: { course: CourseExamDef }) {
       </div>
 
       {/* 第二部分：課程內容說明卡片 */}
-      <div className="rounded-xl border border-forest-100 bg-forest-50/30 p-3 md:p-2.5 md:h-[90px] md:shrink-0 flex flex-col">
-        <div className="flex items-center gap-2 mb-2 md:mb-1.5 shrink-0">
-          <div className="w-7 h-7 rounded-lg bg-mint-50 text-mint-600 flex items-center justify-center shrink-0">
+      <div className="rounded-xl border border-forest-100 bg-forest-50/30 p-3 md:p-2.5 md:flex-1 md:min-h-0 flex flex-col">
+        <div className="flex items-center gap-2 mb-2 md:mb-1 shrink-0">
+          <div className="w-6 h-6 rounded-lg bg-mint-50 text-mint-600 flex items-center justify-center shrink-0">
             <BookOpen className="w-4 h-4" />
           </div>
           <h4 className="text-sm font-semibold text-forest-800">課程說明</h4>
