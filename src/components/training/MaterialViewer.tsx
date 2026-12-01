@@ -98,7 +98,9 @@ export default function MaterialViewer({ title, raw }: { title: string; raw: str
               src={current.kind === 'youtube' ? `${current.src}&autoplay=1` : current.src}
               title={title}
               className="absolute inset-0 w-full h-full"
-              sandbox={EMBED_SANDBOX}
+              // Google 雲端硬碟的播放器在 sandbox 限制下可能無法播放，因此只對 YouTube 加 sandbox；
+              // 雲端硬碟的上方按鈕由透明遮罩擋住。
+              sandbox={current.kind === 'youtube' ? EMBED_SANDBOX : undefined}
               allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
               referrerPolicy="strict-origin-when-cross-origin"
               allowFullScreen
