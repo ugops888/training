@@ -1,6 +1,6 @@
 import { USE_DEMO_DATA } from './config';
 import { getDemoSheet } from './demoData';
-import { callApi, getToken, getRole } from './api';
+import { callApi, getToken, getRole, ApiError } from './api';
 import { filterCourseRows } from './courseAccess';
 
 export interface SheetStudent {
@@ -135,9 +135,58 @@ export function parseCSV(text: string): string[][] {
   return rows;
 }
 
-// --- 基礎 HTTP 快取：以 gid 為 key 快取 CSV 原始回應 ---
+// --- 資料分頁讀取：快取 + 同時發出的請求合併成一次呼叫 ---
 const sheetCache = new Map<string, { rows: string[][]; ts: number }>();
 const SHEET_TTL_MS = 60_000; // 60 秒內重複請求同一分頁直接用快取
+const inflight = new Map<string, Promise<string[][]>>();
+let freshNext = false; // 「更新數據」後的下一次請求，要求後端略過它的快取
+
+interface QueueItem {
+  gid: string;
+  all: boolean;
+  key: string;
+  resolve: (rows: string[][]) => void;
+  reject: (e: unknown) => void;
+}
+let queue: QueueItem[] = [];
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+async function flushQueue(): Promise<void> {
+  const items = queue;
+  queue = [];
+  flushTimer = null;
+  if (items.length === 0) return;
+  const fresh = freshNext;
+  freshNext = false;
+  const single = async (it: QueueItem) => {
+    try {
+      const res = await callApi<{ rows: string[][] }>({ action: 'sheet', token: getToken(), gid: it.gid, all: it.all });
+      it.resolve(res.rows);
+    } catch (e) {
+      it.reject(e);
+    }
+  };
+  try {
+    const res = await callApi<{ results: { rows?: string[][]; error?: string; code?: string }[] }>({
+      action: 'sheets',
+      token: getToken(),
+      items: items.map((it) => ({ gid: it.gid, all: it.all })),
+      fresh,
+    });
+    items.forEach((it, i) => {
+      const r = res.results[i];
+      if (r && r.rows) it.resolve(r.rows);
+      else it.reject(new ApiError(r?.error || '讀取資料失敗', r?.code || ''));
+    });
+  } catch (e) {
+    // 舊版後端沒有批次功能時，退回逐一讀取
+    if (e instanceof ApiError && e.message.includes('不支援的操作')) {
+      await Promise.all(items.map(single));
+    } else {
+      items.forEach((it) => it.reject(e));
+    }
+  }
+}
 
 export async function fetchSheet(gid: string, opts?: { all?: boolean }): Promise<string[][]> {
   const all = !!opts?.all;
@@ -152,15 +201,35 @@ export async function fetchSheet(gid: string, opts?: { all?: boolean }): Promise
   if (cached && Date.now() - cached.ts < SHEET_TTL_MS) {
     return cached.rows.map((r) => r.slice());
   }
-  // 由 Apps Script 後端驗證登入憑證與頁面權限後才回傳資料
-  const res = await callApi<{ rows: string[][] }>({ action: 'sheet', token: getToken(), gid, all });
-  sheetCache.set(cacheKey, { rows: res.rows, ts: Date.now() });
-  return res.rows.map((r) => r.slice());
+  let p = inflight.get(cacheKey);
+  if (!p) {
+    // 由 Apps Script 後端驗證登入憑證與頁面權限後才回傳資料；同一時間要的多個分頁合併成一次請求
+    p = new Promise<string[][]>((resolve, reject) => {
+      queue.push({ gid, all, key: cacheKey, resolve, reject });
+      if (!flushTimer) flushTimer = setTimeout(() => void flushQueue(), 20);
+    })
+      .then((rows) => {
+        sheetCache.set(cacheKey, { rows, ts: Date.now() });
+        return rows;
+      })
+      .finally(() => {
+        inflight.delete(cacheKey);
+      });
+    inflight.set(cacheKey, p);
+  }
+  const rows = await p;
+  return rows.map((r) => r.slice());
+}
+
+// 預先讀取（不等待結果、忽略錯誤），讓之後的 fetchSheet 直接共用同一次請求
+export function prefetchSheets(gids: string[]): void {
+  for (const g of gids) fetchSheet(g).catch(() => undefined);
 }
 
 // 強制清除 HTTP 快取（供「更新數據」按鈕使用）
 export function clearSheetCache(): void {
   sheetCache.clear();
+  freshNext = true;
 }
 
 export function normalizeDate(s: string): string {
@@ -355,13 +424,11 @@ function parseCourseSheet(rows: string[][], out: Map<string, RawCourse[]>) {
 
 export async function fetchSheetData(): Promise<SheetData> {
   // 先讀取課程與考試清單（gid=2124489402）以取得及格門檻
-  const [defRows, ...examSheetResults] = await Promise.all([
+  const [defRows, courseSheetResult, empRows, ...examSheetResults] = await Promise.all([
     fetchSheet(GID.courseExamList),
-    ...EXAM_GIDS.map((g) => fetchSheet(g)),
-  ]);
-  const [courseSheetResult, empRows] = await Promise.all([
     fetchSheet(GID.courseSignin),
     fetchSheet(GID.employee),
+    ...EXAM_GIDS.map((g) => fetchSheet(g)),
   ]);
 
   // 從課程與考試清單建立及格門檻對照表（以 normalizeKey 為 key）

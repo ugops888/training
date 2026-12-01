@@ -48,6 +48,7 @@ function doPost(e) {
     if (req.action === 'siteConfig') return json_(siteConfig_());
     if (req.action === 'siteImage') return json_(siteImage_(String(req.which || '')));
     if (req.action === 'me') return json_(me_(String(req.token || '')));
+    if (req.action === 'sheets') return json_(sheets_(String(req.token || ''), req.items || [], req.fresh === true));
     if (req.action === 'sheet') return json_(sheet_(String(req.token || ''), String(req.gid || ''), req.all === true));
     return json_({ ok: false, error: '不支援的操作' });
   } catch (err) {
@@ -96,19 +97,80 @@ function me_(token) {
 function sheet_(token, gid, all) {
   var acc = authenticate_(token);
   if (!acc) return { ok: false, error: '登入已過期，請重新登入', code: 'auth' };
+  var r = readOne_(acc, gid, all, null, false);
+  if (r.error) return { ok: false, error: r.error, code: r.code };
+  return { ok: true, rows: r.rows };
+}
 
+// 批次讀取：一次請求取得多個分頁，只驗證一次登入、只開一次試算表
+function sheets_(token, items, fresh) {
+  var acc = authenticate_(token);
+  if (!acc) return { ok: false, error: '登入已過期，請重新登入', code: 'auth' };
+  var byId = {};
+  SpreadsheetApp.getActiveSpreadsheet().getSheets().forEach(function (sh) { byId[String(sh.getSheetId())] = sh; });
+  var results = [];
+  for (var i = 0; i < items.length && i < 20; i++) {
+    var it = items[i] || {};
+    results.push(readOne_(acc, String(it.gid || ''), it.all === true, byId, fresh));
+  }
+  return { ok: true, results: results };
+}
+
+// 讀一個分頁並套用權限；回傳 {rows} 或 {error, code}
+function readOne_(acc, gid, all, byId, fresh) {
   var needed = SHEET_ACCESS[gid];
-  if (!needed) return { ok: false, error: '不提供這個分頁', code: 'forbidden' };
+  if (!needed) return { error: '不提供這個分頁', code: 'forbidden' };
   var allowed = needed.some(function (p) { return acc.pages.indexOf(p) >= 0; });
-  if (!allowed) return { ok: false, error: '沒有權限讀取這份資料', code: 'forbidden' };
+  if (!allowed) return { error: '沒有權限讀取這份資料', code: 'forbidden' };
 
-  var sh = findSheet_(Number(gid));
-  if (!sh) return { ok: false, error: '找不到分頁 gid=' + gid };
-  var rows = sh.getDataRange().getDisplayValues();
+  var rows = fresh ? null : cacheGet_(gid);
+  if (!rows) {
+    var sh = byId ? byId[gid] : findSheet_(Number(gid));
+    if (!sh) return { error: '找不到分頁 gid=' + gid, code: 'notfound' };
+    rows = sh.getDataRange().getDisplayValues();
+    cachePut_(gid, rows);
+  }
   // all=true（直營儀表板）：有直營儀表板權限者可取得完整課程清單，不套用身分過濾
   var wantAll = all && acc.pages.indexOf('direct') >= 0;
   if (gid === COURSE_LIST_GID && !wantAll) rows = filterCourses_(rows, acc.role);
-  return { ok: true, rows: rows };
+  return { rows: rows };
+}
+
+// ===== 分頁資料快取（所有使用者共用；過期或按「更新數據」會重新讀取）=====
+// CacheService 單一項目上限約 100KB，所以大分頁切成多段存放；任何錯誤都直接略過快取。
+var CACHE_SECONDS = 120;
+var CACHE_CHUNK = 30000; // 以字元計；中文最壞 3 bytes，30000 字約 90KB
+
+function cacheGet_(gid) {
+  try {
+    var cache = CacheService.getScriptCache();
+    var meta = cache.get('sh:' + gid + ':n');
+    if (!meta) return null;
+    var n = Number(meta);
+    var keys = [];
+    for (var i = 0; i < n; i++) keys.push('sh:' + gid + ':' + i);
+    var got = cache.getAll(keys);
+    var text = '';
+    for (var j = 0; j < n; j++) {
+      var part = got[keys[j]];
+      if (part === undefined || part === null) return null;
+      text += part;
+    }
+    return JSON.parse(text);
+  } catch (e) { return null; }
+}
+
+function cachePut_(gid, rows) {
+  try {
+    var text = JSON.stringify(rows);
+    var n = Math.ceil(text.length / CACHE_CHUNK);
+    if (n > 90) return; // 太大就不快取（putAll 一次最多 100 筆）
+    var cache = CacheService.getScriptCache();
+    var obj = {};
+    for (var i = 0; i < n; i++) obj['sh:' + gid + ':' + i] = text.substr(i * CACHE_CHUNK, CACHE_CHUNK);
+    obj['sh:' + gid + ':n'] = String(n);
+    cache.putAll(obj, CACHE_SECONDS);
+  } catch (e) { /* 略過 */ }
 }
 
 // 課程清單若有與「使用者」同名的欄位，只留下該欄打勾的課程；沒有該身分的欄位則全部保留

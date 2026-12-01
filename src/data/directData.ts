@@ -1,4 +1,4 @@
-import { parseCSV, fetchSheet, normalizeDate, cleanStore, detectChannel, normalizeKey } from './sheetData';
+import { parseCSV, fetchSheet, prefetchSheets, normalizeDate, cleanStore, detectChannel, normalizeKey } from './sheetData';
 
 export const GID = {
   employee: '873785037',
@@ -407,6 +407,8 @@ async function fetchExamRecords(defs: CourseExamDef[]): Promise<ExamRecord[]> {
 }
 
 export async function fetchDirectData(): Promise<DirectData> {
+  // 先一次要齊所有分頁（合併成同一次後端請求），後面各步驟直接共用結果
+  prefetchSheets([GID.employee, GID.courseSignin, ...EXAM_GIDS, GID.storeMap]);
   // 類別為「操作SOP」的課程不納入儀表板統計
   const defs = (await fetchCourseDefs(true)).filter((d) => !/操作\s*SOP/i.test(d.category));
   const [{ employees, active, stores }, courses, exams, storeOrder] = await Promise.all([
@@ -478,7 +480,9 @@ export function buildPromotionAdvice(
 ): PromotionAdvice[] {
   const advices: PromotionAdvice[] = [];
   const byStage = new Map<string, CourseExamDef[]>();
-  for (const d of defs) {
+  // 建議區只統計：類別不是「測驗項目」、且「必修與晉升條件」有填的課程
+  const adviceDefs = defs.filter((d) => !/測驗|考試/.test(d.category) && (d.promotion || d.required).trim() !== '');
+  for (const d of adviceDefs) {
     const arr = byStage.get(d.stage) ?? [];
     arr.push(d);
     byStage.set(d.stage, arr);
